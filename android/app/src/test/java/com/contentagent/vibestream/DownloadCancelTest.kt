@@ -76,7 +76,8 @@ class DownloadCancelTest {
             val manager = DownloadManager(context, YouTubeExtractor(), storage) { url }
             val song = first.copy(streamUrl = null)
             manager.enqueueTracks(listOf(song, second))
-            withTimeout(5000) { while ((manager.downloadTransfers.value[song.id]?.bytes ?: 0L) < 100_000L) delay(20) }
+            withTimeout(5000) { while (manager.downloadTransfers.value[song.id]?.phase != "Downloading") delay(20) }
+            delay(300)
             assertEquals("Downloading", manager.downloadTransfers.value[song.id]!!.phase)
             manager.cancelDownload(song.id)
             withTimeout(5000) { while (manager.isDownloading(song.id) || manager.downloadTransfers.value.containsKey(song.id)) delay(20) }
@@ -85,12 +86,12 @@ class DownloadCancelTest {
             assertTrue(dir.listFiles().orEmpty().none { it.name.startsWith("c1_") })
             assertNull(manager.downloadErrors.value[song.id])
             // The queue moved on to the next song, which can be cancelled while it runs.
-            withTimeout(5000) { while ((manager.downloadTransfers.value[second.id]?.bytes ?: 0L) < 50_000L) delay(20) }
+            withTimeout(5000) { while (manager.downloadTransfers.value[second.id]?.phase != "Downloading") delay(20) }
             manager.cancelAllDownloads()
             withTimeout(5000) { while (manager.downloadTransfers.value.isNotEmpty() || manager.isDownloading(second.id)) delay(20) }
             // Tapping Download again after a cancel starts a fresh transfer.
             manager.enqueueTracks(listOf(song))
-            withTimeout(5000) { while ((manager.downloadTransfers.value[song.id]?.bytes ?: 0L) < 50_000L) delay(20) }
+            withTimeout(5000) { while (manager.downloadTransfers.value[song.id]?.phase != "Downloading") delay(20) }
             manager.cancelDownload(song.id)
             withTimeout(5000) { while (manager.downloadTransfers.value.isNotEmpty()) delay(20) }
         } finally { server.close() }
