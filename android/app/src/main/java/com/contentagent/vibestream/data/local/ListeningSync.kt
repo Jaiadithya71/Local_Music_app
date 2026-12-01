@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
  * Sends the play log to his private store (a free Cloudflare Pages function + KV in his own
  * Cloudflare account), keyed by a random per-install ID. No login or token on the phone.
  * Can be paused from the cloud-icon dialog. Content: song, artist, seconds listened,
- * outcome, source, time-of-day and listening context. Nothing else.
+ * outcome, source, time-of-day and listening context, plus counts-only Home diagnostics and the app version.
  */
 object ListeningSync {
     private const val ENDPOINT = "https://vibestream-log-b85d6b.pages.dev/log/"
@@ -75,7 +75,14 @@ object ListeningSync {
         val id = p.getString("install_id", null) ?: return
         try {
             val events = MoodRuntime.store()?.all().orEmpty().takeLast(2000)
-            val body = gson.toJson(mapOf("updatedAt" to System.currentTimeMillis(), "count" to events.size, "events" to events))
+            val body = gson.toJson(mapOf(
+                "updatedAt" to System.currentTimeMillis(), "count" to events.size, "events" to events,
+                "diagnostics" to mapOf(
+                    "appVersion" to com.contentagent.vibestream.BuildConfig.VERSION_NAME,
+                    "versionCode" to com.contentagent.vibestream.BuildConfig.VERSION_CODE,
+                    "androidSdk" to android.os.Build.VERSION.SDK_INT,
+                    "home" to DiagnosticsSnapshot.home
+                )))
             val req = Request.Builder().url(ENDPOINT + id).put(body.toRequestBody(json)).build()
             client.newCall(req).execute().use { r ->
                 if (r.isSuccessful) p.edit().putLong("last_ok", System.currentTimeMillis()).remove("last_error").apply()

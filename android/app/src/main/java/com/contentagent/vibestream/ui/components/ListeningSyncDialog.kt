@@ -24,7 +24,7 @@ fun ListeningSyncDialog(onDismiss: () -> Unit) {
                 Text("Plays logged on this phone: $plays", color = TextSecondary)
                 Text(status, color = TextSecondary)
                 Spacer(Modifier.height(8.dp))
-                Text("Sends your play log (song, artist, seconds listened, skipped or finished, time of day) to your private store so Instinct can see why picks miss. No login. Pause any time.", color = TextSecondary)
+                Text("Sends your play log (song, artist, seconds listened, skipped or finished, time of day), the app version and counts-only Home diagnostics (how many songs were fetched and filtered, never titles) to your private store so Instinct can see why picks miss. No login. Pause any time.", color = TextSecondary)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },

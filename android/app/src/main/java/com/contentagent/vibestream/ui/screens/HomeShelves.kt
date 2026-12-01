@@ -259,6 +259,19 @@ fun HomeShelves(
     val tasteMix = DiscoveryPolicy.fresh(rankForTaste(discoveryPool, tasteArtists, skippedArtists), known, skippedArtists, musicOnly = musicOnly)
     // Once ~30 plays are logged, the mood engine reorders the mix; before that this is the taste ranking above.
     val moodMix = moodRank?.rank(tasteMix) ?: tasteMix
+    // Counts-only snapshot for the remote diagnostics; no titles or IDs.
+    LaunchedEffect(musicOnly, refreshing, discoveryPool.size, moodMix.size, shelfList, cacheEpoch, moodInfo) {
+        try {
+            com.contentagent.vibestream.data.local.DiagnosticsSnapshot.home = com.contentagent.vibestream.data.local.DiagnosticsSnapshot.build(
+                musicOnly = musicOnly,
+                shelves = shelfList.map { (title, query) -> title to ShelfCache.data[cacheKey(query, musicOnly)].orEmpty() },
+                mix = moodMix, topPicks = moodMix.take(5),
+                historyKeys = playedKeys.size, librarySongs = (liked + playlists.flatMap { it.songs }).distinctBy { it.id }.size,
+                loading = refreshing, moodPlays = moodInfo.plays, moodName = moodInfo.mood?.label,
+                motionOn = moodInfo.motionPermission, now = System.currentTimeMillis())
+            com.contentagent.vibestream.data.local.ListeningSync.schedule()
+        } catch (e: Exception) { }
+    }
     // Show cached shelves instantly, then refresh one at a time in the background.
     LaunchedEffect(shelfList, musicOnly, discoveryRound, radioSeeds.map { it.id }, cacheEpoch) {
         refreshing = true
@@ -336,7 +349,7 @@ fun HomeShelves(
         androidx.compose.material3.AlertDialog(onDismissRequest = { diagnosticsDialog = false },
             title = { Text("Home diagnostics", modifier = Modifier.testTag("home-diagnostics-title")) },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Counts and reasons. Nothing leaves this phone.")
+                Text("Counts and reasons. The counts (no titles) and app version sync to your private log unless you pause Listening sync.")
                 Text("Mood engine | plays logged ${moodInfo.plays} of ${com.contentagent.vibestream.data.recommendation.MoodEngine.MIN_PLAYS} needed | mood ${moodInfo.mood?.label ?: "not yet"} | ${moodInfo.stateLabel} | walking detection ${if (moodInfo.motionPermission) "on" else "off"}", fontSize = 12.sp)
                 if (moodRank != null) {
                     Text("Why the top picks:", fontSize = 12.sp)
