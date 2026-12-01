@@ -42,7 +42,7 @@ class DiscoveryHomeTest {
                 androidx.compose.material3.Surface(color = com.contentagent.vibestream.ui.theme.DarkBackground) {
                 HomeShelves(YouTubeExtractor(), related = { emptyList() }, search = { q, _ -> queries.add(q); listOf(old, liked) + fresh },
                     currentSongId = null, onPlay = { _, q -> queue = q }, onSeeAll = { _, _ -> },
-                    recent = listOf(old), liked = listOf(liked), playedKeys = known.value,
+                    recent = listOf(old), liked = listOf(liked), playedKeys = known.value, familiarFill = false,
                     onPlayMood = { queue = it })
                 }
             }
@@ -85,7 +85,7 @@ class DiscoveryHomeTest {
                 androidx.compose.material3.Surface(color = com.contentagent.vibestream.ui.theme.DarkBackground) {
                     HomeShelves(YouTubeExtractor(), related = { emptyList() }, search = { _, _ -> listOf(old) },
                         currentSongId = null, onPlay = { _, q -> queue = q }, onSeeAll = { _, _ -> },
-                        recent = listOf(old), playedKeys = DiscoveryPolicy.keys(old), onPlayMood = { queue = it })
+                        recent = listOf(old), playedKeys = DiscoveryPolicy.keys(old), familiarFill = false, onPlayMood = { queue = it })
                 }
             }
         }
@@ -109,7 +109,7 @@ class DiscoveryHomeTest {
                 HomeShelves(YouTubeExtractor(), search = { _, _ -> listOf(Song("sssssssssss", "Search discovery", "Third singer")) },
                     related = { listOf(seed, related, Song("ppppppppppp", "Podcast", "Talk")) },
                     currentSongId = null, onPlay = { _, q -> queue = q }, onSeeAll = { _, _ -> },
-                    liked = listOf(seed), onPlayMood = { queue = it })
+                    liked = listOf(seed), familiarFill = false, onPlayMood = { queue = it })
             }
         }
         compose.waitForIdle()

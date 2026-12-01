@@ -200,6 +200,7 @@ fun HomeShelves(
     onSeeAll: (String, String) -> Unit,
     recent: List<Song> = emptyList(),
     playedKeys: Set<String> = emptySet(),
+    familiarFill: Boolean = true,
     liked: List<Song> = emptyList(),
     playlists: List<com.contentagent.vibestream.data.local.Playlist> = emptyList(),
     onPlayMood: (List<Song>) -> Unit = {},
@@ -249,7 +250,8 @@ fun HomeShelves(
     val known = playedKeys + (recent + liked + playlists.flatMap { it.songs }).flatMap { DiscoveryPolicy.keys(it) }
     // Familiar songs may return except recent plays, "Not for me" and recent early skips.
     com.contentagent.vibestream.data.recommendation.LanguagePolicy.selected = profile.languages
-    val blocked = remember(discoveryRound, moodEpoch, refreshing, recent.size, liked.size) {
+    val blocked: Set<String>? = remember(discoveryRound, moodEpoch, refreshing, recent.size, liked.size, familiarFill) {
+        if (!familiarFill) return@remember null
         com.contentagent.vibestream.data.local.MoodRuntime.init(ctx)
         com.contentagent.vibestream.data.recommendation.FamiliarPolicy.blockedKeys(
             com.contentagent.vibestream.data.local.MoodRuntime.store()?.all().orEmpty(), System.currentTimeMillis())
@@ -276,7 +278,7 @@ fun HomeShelves(
                 historyKeys = playedKeys.size, librarySongs = (liked + playlists.flatMap { it.songs }).distinctBy { it.id }.size,
                 loading = refreshing, moodPlays = moodInfo.plays, moodName = moodInfo.mood?.label,
                 motionOn = moodInfo.motionPermission, now = System.currentTimeMillis(),
-                languages = profile.languages, blockedKeys = blocked.size)
+                languages = profile.languages, blockedKeys = blocked?.size ?: 0)
             com.contentagent.vibestream.data.local.ListeningSync.schedule()
         } catch (e: Exception) { }
     }
