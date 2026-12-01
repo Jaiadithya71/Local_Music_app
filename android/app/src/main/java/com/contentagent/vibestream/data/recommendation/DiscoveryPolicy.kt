@@ -18,9 +18,32 @@ object DiscoveryPolicy {
         if (title.isNotBlank()) add("title:$title")
     }
 
-    fun fresh(candidates: List<Song>, known: Set<String>, skippedArtists: Set<String> = emptySet(), limit: Int = 50, musicOnly: Boolean = true): List<Song> {
+    /**
+     * New-to-him songs first. With [blocked] set, familiar songs that are not in [blocked] may fill
+     * every third slot (and the rest when there are not enough new ones), so the list is not empty
+     * or tiny just because he has heard most of what the feed returns.
+     */
+    fun fresh(candidates: List<Song>, known: Set<String>, skippedArtists: Set<String> = emptySet(), limit: Int = 50, musicOnly: Boolean = true, blocked: Set<String>? = null): List<Song> {
+        val strict = freshStrict(candidates, known, skippedArtists, limit, musicOnly)
+        if (blocked == null) return strict
+        val strictKeys = strict.flatMap { keys(it) }.toSet()
+        val familiar = freshStrict(candidates, blocked, skippedArtists, limit, musicOnly)
+            .filter { song -> keys(song).none { it in strictKeys } }
+        if (familiar.isEmpty()) return strict
+        val out = ArrayList<Song>()
+        var i = 0
+        var j = 0
+        while (out.size < limit && (i < strict.size || j < familiar.size)) {
+            val takeFamiliar = j < familiar.size && (i >= strict.size || out.size % 3 == 2)
+            if (takeFamiliar) out.add(familiar[j++]) else out.add(strict[i++])
+        }
+        return out
+    }
+
+    private fun freshStrict(candidates: List<Song>, known: Set<String>, skippedArtists: Set<String>, limit: Int, musicOnly: Boolean): List<Song> {
         val seen = known.toMutableSet()
         val candidatesUnique = candidates.filter { song ->
+            LanguagePolicy.allowed(song) &&
             (!musicOnly || (!NonSongPolicy.isNonSong(song) && MusicSearchPolicy.discoveryTracks(listOf(song)).isNotEmpty())) &&
                 keys(song).none { it in seen } && keys(song).also { seen.addAll(it) }.isNotEmpty()
         }

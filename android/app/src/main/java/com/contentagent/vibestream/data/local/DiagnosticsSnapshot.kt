@@ -22,12 +22,15 @@ object DiagnosticsSnapshot {
 
     fun build(
         musicOnly: Boolean, shelves: List<Pair<String, List<Song>>>, mix: List<Song>, topPicks: List<Song>,
-        historyKeys: Int, librarySongs: Int, loading: Boolean, moodPlays: Int, moodName: String?, motionOn: Boolean, now: Long
+        historyKeys: Int, librarySongs: Int, loading: Boolean, moodPlays: Int, moodName: String?, motionOn: Boolean, now: Long,
+        languages: List<String> = emptyList(), blockedKeys: Int = 0
     ): Map<String, Any> = mapOf(
         "at" to now,
         "musicOnly" to musicOnly,
         "loading" to loading,
         "historyKeys" to historyKeys,
+        "selectedLanguages" to languages,
+        "familiarBlockedKeys" to blockedKeys,
         "librarySongs" to librarySongs,
         "mood" to mapOf("plays" to moodPlays, "mood" to (moodName ?: "not yet"), "walkingDetection" to motionOn),
         "mix" to poolCounts(mix),

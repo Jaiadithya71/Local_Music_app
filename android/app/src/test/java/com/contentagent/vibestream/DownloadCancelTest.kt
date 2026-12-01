@@ -12,7 +12,7 @@ import com.contentagent.vibestream.data.local.*
 import com.contentagent.vibestream.data.model.Song
 import com.contentagent.vibestream.ui.screens.DownloadsPane
 import com.contentagent.vibestream.ui.theme.*
-import com.sun.net.httpserver.HttpServer
+import java.net.ServerSocket
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -20,7 +20,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.net.InetSocketAddress
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -53,19 +52,27 @@ class DownloadCancelTest {
     @Test fun cancellingMidDownloadStopsTransferLeavesNoFileAndRetapWorks() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val storage = OfflineStorage(context)
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/a") { ex ->
-            ex.responseHeaders.add("Content-Type", "audio/mp4")
-            ex.sendResponseHeaders(200, 50_000_000L)
-            try {
-                val chunk = ByteArray(8192)
-                repeat(6000) { ex.responseBody.write(chunk); ex.responseBody.flush(); Thread.sleep(5) }
-            } catch (_: Exception) {}
-            ex.close()
+        val server = ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val acceptor = Thread {
+            while (!server.isClosed) {
+                val sock = try { server.accept() } catch (_: Exception) { break }
+                Thread {
+                    try {
+                        val input = sock.getInputStream().bufferedReader()
+                        while (true) { val line = input.readLine() ?: break; if (line.isEmpty()) break }
+                        val out = sock.getOutputStream()
+                        out.write("HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: 50000000\r\n\r\n".toByteArray())
+                        val chunk = ByteArray(8192)
+                        repeat(6000) { out.write(chunk); out.flush(); Thread.sleep(5) }
+                    } catch (_: Exception) {}
+                    try { sock.close() } catch (_: Exception) {}
+                }.start()
+            }
         }
-        server.start()
+        acceptor.isDaemon = true
+        acceptor.start()
         try {
-            val url = "http://127.0.0.1:${server.address.port}/a"
+            val url = "http://127.0.0.1:${server.localPort}/a"
             val manager = DownloadManager(context, YouTubeExtractor(), storage) { url }
             val song = first.copy(streamUrl = null)
             manager.enqueueTracks(listOf(song, second))
@@ -86,6 +93,6 @@ class DownloadCancelTest {
             withTimeout(5000) { while ((manager.downloadTransfers.value[song.id]?.bytes ?: 0L) < 50_000L) delay(20) }
             manager.cancelDownload(song.id)
             withTimeout(5000) { while (manager.downloadTransfers.value.isNotEmpty()) delay(20) }
-        } finally { server.stop(0) }
+        } finally { server.close() }
     }
 }

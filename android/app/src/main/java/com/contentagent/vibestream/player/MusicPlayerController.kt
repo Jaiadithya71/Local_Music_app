@@ -103,6 +103,8 @@ class MusicPlayerController(
     private val liveQueue = LiveQueueSession()
     private var adaptationJob: Job? = null
     var knownSongsProvider: () -> Set<String> = { emptySet() }
+    /** Keys that stay blocked while familiar songs may return; null keeps the new-songs-only rule. */
+    var blockedSongsProvider: () -> Set<String>? = { null }
     var likedSongsProvider: () -> List<Song> = { emptyList() }
     var onEarlySkip: ((Song) -> Unit)? = null
     var isLikedProvider: (String) -> Boolean = { false }
@@ -163,6 +165,7 @@ class MusicPlayerController(
         val epoch = liveQueue.epoch
         adaptationJob?.cancel()
         val taste = com.contentagent.vibestream.data.local.TasteStore(context).load()
+        com.contentagent.vibestream.data.recommendation.LanguagePolicy.selected = taste.languages
         fun apply(candidates: List<Song>) {
             if (!liveQueue.active || liveQueue.epoch != epoch) return
             val before = _queue.value
@@ -173,7 +176,8 @@ class MusicPlayerController(
                 epoch, before, index, candidates,
                 com.contentagent.vibestream.data.recommendation.LiveQueuePolicy.Feedback(song, signal),
                 knownSongsProvider(), taste.languages, taste.moods,
-                com.contentagent.vibestream.data.local.MoodRuntime.rankFn()
+                com.contentagent.vibestream.data.local.MoodRuntime.rankFn(),
+                blockedSongsProvider(), 30
             )
             if (revised != before) {
                 _queue.value = revised
@@ -194,7 +198,7 @@ class MusicPlayerController(
                     likedSongsProvider().firstOrNull { it.artist !in liveQueue.avoidedArtists } else song
                 val candidates = kotlinx.coroutines.withTimeoutOrNull(20_000) {
                     val related = seed?.let { extractor.relatedSongs(it.id) }.orEmpty()
-                    if (related.size >= 5) related else {
+                    if (related.size >= 20) related else {
                         val query = if (signal == com.contentagent.vibestream.data.recommendation.LiveQueuePolicy.Signal.LIKE)
                             "${song.artist} songs"
                         else listOfNotNull(taste.languages.firstOrNull(), taste.moods.firstOrNull(), "new songs").joinToString(" ")
@@ -554,7 +558,7 @@ class MusicPlayerController(
                     while (c.mediaItemCount > 1 && c.currentMediaItemIndex > 10) c.removeMediaItem(0)
                 }
                 scheduleNextPrefetch()
-                if (liveQueue.active && _queue.value.size - _queueIndex.value - 1 < 5 && adaptationJob?.isActive != true) {
+                if (liveQueue.active && _queue.value.size - _queueIndex.value - 1 < 10 && adaptationJob?.isActive != true) {
                     _currentSong.value?.let { adaptDiscovery(it, com.contentagent.vibestream.data.recommendation.LiveQueuePolicy.Signal.PLAY) }
                 }
             }

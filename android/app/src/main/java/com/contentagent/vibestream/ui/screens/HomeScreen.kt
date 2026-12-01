@@ -798,7 +798,7 @@ fun HomeScreen(
                     currentSongId = currentSong?.id,
                     onPlay = { sg, ctx -> playerController.playSong(sg, ctx, discovery = true) },
                     onSeeAll = { t, q -> openShelf = t to q },
-                    skippedArtists = artistSkips.filterValues { it >= 2 }.keys,
+                    skippedArtists = artistSkips.filterValues { it >= 2 }.keys.filterNot { com.contentagent.vibestream.data.recommendation.ArtistPolicy.isChannelLike(it) }.toSet(),
                     onSongsVisible = { songs -> playerController.prefetchVisible(songs.take(4)) }
                 )
             }

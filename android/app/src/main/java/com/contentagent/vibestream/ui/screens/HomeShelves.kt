@@ -247,6 +247,13 @@ fun HomeShelves(
         com.contentagent.vibestream.data.local.MoodRuntime.info()
     }
     val known = playedKeys + (recent + liked + playlists.flatMap { it.songs }).flatMap { DiscoveryPolicy.keys(it) }
+    // Familiar songs may return except recent plays, "Not for me" and recent early skips.
+    com.contentagent.vibestream.data.recommendation.LanguagePolicy.selected = profile.languages
+    val blocked = remember(discoveryRound, moodEpoch, refreshing, recent.size, liked.size) {
+        com.contentagent.vibestream.data.local.MoodRuntime.init(ctx)
+        com.contentagent.vibestream.data.recommendation.FamiliarPolicy.blockedKeys(
+            com.contentagent.vibestream.data.local.MoodRuntime.store()?.all().orEmpty(), System.currentTimeMillis())
+    }
     val seedQueries = DiscoveryPolicy.queries(profile.languages, profile.moods, profile.artists, discoveryRound)
     val seedSongs = seedQueries.flatMap { ShelfCache.data[cacheKey(it, musicOnly)] ?: emptyList() }
     val radioCache = remember { com.contentagent.vibestream.data.recommendation.RelatedSongCache(ctx) }
@@ -256,7 +263,7 @@ fun HomeShelves(
     val discoveryPool = com.contentagent.vibestream.data.recommendation.SongSeedPolicy.blend(radioSongs, keywordPool, profile.languages)
     // "Your mood": the new-to-you pool ranked by taste first, so the mix leads
     // with artists he already loves instead of a flat shuffle of strangers.
-    val tasteMix = DiscoveryPolicy.fresh(rankForTaste(discoveryPool, tasteArtists, skippedArtists), known, skippedArtists, musicOnly = musicOnly)
+    val tasteMix = DiscoveryPolicy.fresh(rankForTaste(discoveryPool, tasteArtists, skippedArtists), known, skippedArtists, musicOnly = musicOnly, blocked = blocked)
     // Once ~30 plays are logged, the mood engine reorders the mix; before that this is the taste ranking above.
     val moodMix = moodRank?.rank(tasteMix) ?: tasteMix
     // Counts-only snapshot for the remote diagnostics; no titles or IDs.
@@ -268,7 +275,8 @@ fun HomeShelves(
                 mix = moodMix, topPicks = moodMix.take(5),
                 historyKeys = playedKeys.size, librarySongs = (liked + playlists.flatMap { it.songs }).distinctBy { it.id }.size,
                 loading = refreshing, moodPlays = moodInfo.plays, moodName = moodInfo.mood?.label,
-                motionOn = moodInfo.motionPermission, now = System.currentTimeMillis())
+                motionOn = moodInfo.motionPermission, now = System.currentTimeMillis(),
+                languages = profile.languages, blockedKeys = blocked.size)
             com.contentagent.vibestream.data.local.ListeningSync.schedule()
         } catch (e: Exception) { }
     }
@@ -435,7 +443,7 @@ fun HomeShelves(
             }
             for ((name, sub, q) in mixDefs) {
                 val base = ShelfCache.data[cacheKey(q, musicOnly)] ?: continue
-                val songs = DiscoveryPolicy.fresh(base, known, skippedArtists, musicOnly = musicOnly)
+                val songs = DiscoveryPolicy.fresh(base, known, skippedArtists, musicOnly = musicOnly, blocked = blocked)
                 if (songs.size >= 5) out.add(Triple(name, sub, songs))
             }
             out
@@ -587,7 +595,7 @@ fun HomeShelves(
         items(shelfList) { (title, query) ->
             val base = if (query == shelfList.first().second) discoveryPool.takeIf { it.isNotEmpty() }
                 else ShelfCache.data[cacheKey(query, musicOnly)]
-            val songs = base?.let { DiscoveryPolicy.fresh(it, known, skippedArtists, limit = it.size, musicOnly = musicOnly) }
+            val songs = base?.let { DiscoveryPolicy.fresh(it, known, skippedArtists, limit = it.size, musicOnly = musicOnly, blocked = blocked) }
             val failed = ShelfCache.failed[cacheKey(query, musicOnly)] == true
             Column(modifier = Modifier.padding(top = 20.dp)) {
                 Row(

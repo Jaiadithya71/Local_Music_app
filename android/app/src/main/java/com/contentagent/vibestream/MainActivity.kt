@@ -62,6 +62,13 @@ class MainActivity : ComponentActivity() {
             library.playedKeys.value + (library.liked.value + library.playlists.value.flatMap { it.songs })
                 .flatMap { com.contentagent.vibestream.data.recommendation.DiscoveryPolicy.keys(it) }
         }
+        com.contentagent.vibestream.data.recommendation.LanguagePolicy.selected =
+            com.contentagent.vibestream.data.local.TasteStore(applicationContext).load().languages
+        playerController.blockedSongsProvider = {
+            com.contentagent.vibestream.data.local.MoodRuntime.init(applicationContext)
+            com.contentagent.vibestream.data.recommendation.FamiliarPolicy.blockedKeys(
+                com.contentagent.vibestream.data.local.MoodRuntime.store()?.all().orEmpty(), System.currentTimeMillis())
+        }
         playerController.likedSongsProvider = { library.liked.value }
         playerController.onEarlySkip = { library.recordSkip(it) }
         playerController.isLikedProvider = { id -> library.liked.value.any { it.id == id } }
