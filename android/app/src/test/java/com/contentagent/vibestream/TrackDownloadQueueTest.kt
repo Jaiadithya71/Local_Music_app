@@ -44,4 +44,44 @@ class TrackDownloadQueueTest {
             assertEquals(2, attempts)
         } finally { scope.cancel() }
     }
+
+    @Test fun cancelledWaitingSongIsSkippedAndRunningOneIsNotCancelledHere() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val gate = CompletableDeferred<Unit>()
+        val done = CompletableDeferred<Unit>()
+        val transferred = mutableListOf<String>()
+        val queue = TrackDownloadQueue(scope, { false }, {}) { song ->
+            transferred.add(song.id)
+            if (song.id == "a") gate.await()
+            if (song.id == "c") done.complete(Unit)
+        }
+        try {
+            queue.enqueue(listOf("a", "b", "c").map { Song(it, it, "Artist") })
+            assertTrue(queue.isRunning("a"))
+            assertFalse(queue.cancelQueued("a"))
+            assertTrue(queue.cancelQueued("b"))
+            assertFalse(queue.cancelQueued("b"))
+            gate.complete(Unit)
+            withTimeout(2000) { done.await() }
+            assertEquals(listOf("a", "c"), transferred)
+            // A cancelled song can be queued again and then runs.
+            queue.enqueue(listOf(Song("b", "b", "Artist")))
+            yield()
+            assertEquals(listOf("a", "c", "b"), transferred)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun cancelAllQueuedDropsWaitingOnly() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val gate = CompletableDeferred<Unit>()
+        val transferred = mutableListOf<String>()
+        val queue = TrackDownloadQueue(scope, { false }, {}) { song -> transferred.add(song.id); if (song.id == "a") gate.await() }
+        try {
+            queue.enqueue(listOf("a", "b", "c").map { Song(it, it, "Artist") })
+            assertEquals(listOf("b", "c"), queue.cancelAllQueued().sorted())
+            gate.complete(Unit)
+            yield()
+            assertEquals(listOf("a"), transferred)
+        } finally { scope.cancel() }
+    }
 }

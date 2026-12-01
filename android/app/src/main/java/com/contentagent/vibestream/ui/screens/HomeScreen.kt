@@ -775,6 +775,8 @@ fun HomeScreen(
                     isPlaying = isPlaying,
                     onPlay = { playerController.playSong(it, downloadedSongs) },
                     onRetry = { downloadManager.enqueueTracks(listOf(it)) },
+                    onCancel = { downloadManager.cancelDownload(it.id) },
+                    onCancelAll = { downloadManager.cancelAllDownloads() },
                     onDelete = { offlineStorage.removeSong(it.id) },
                     modifier = Modifier.fillMaxWidth().weight(1f)
                 )

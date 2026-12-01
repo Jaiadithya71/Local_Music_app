@@ -13,12 +13,17 @@ class TrackDownloadQueue(
     private val transfer: suspend (Song) -> Unit
 ) {
     private val pending = mutableSetOf<String>()
+    private val dropped = mutableSetOf<String>()
+    private var running: String? = null
     private val channel = Channel<Song>(Channel.UNLIMITED)
     init {
         scope.launch {
             for (song in channel) {
+                // A song cancelled while it waited is skipped, never started.
+                if (synchronized(pending) { dropped.remove(song.id) }) continue
+                synchronized(pending) { running = song.id }
                 try { transfer(song) }
-                finally { synchronized(pending) { pending.remove(song.id) } }
+                finally { synchronized(pending) { pending.remove(song.id); running = null } }
             }
         }
     }
@@ -29,5 +34,20 @@ class TrackDownloadQueue(
                 channel.trySend(song)
             }
         }
+    }
+
+    /** True while this song is the one being transferred. */
+    fun isRunning(id: String): Boolean = synchronized(pending) { running == id }
+
+    /** Removes a song that is still waiting. False when it is running or not queued. */
+    fun cancelQueued(id: String): Boolean = synchronized(pending) {
+        if (running == id || !pending.remove(id)) false else { dropped.add(id); true }
+    }
+
+    /** Removes every waiting song; returns their IDs. The running one is not touched. */
+    fun cancelAllQueued(): List<String> = synchronized(pending) {
+        val ids = pending.filter { it != running }
+        ids.forEach { pending.remove(it); dropped.add(it) }
+        ids
     }
 }

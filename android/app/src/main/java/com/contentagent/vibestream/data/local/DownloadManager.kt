@@ -44,10 +44,17 @@ class DownloadManager(
 
     private val _downloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
     val downloadErrors = _downloadErrors.asStateFlow()
+    // Songs the user cancelled while their transfer was running, and the live network call per song.
+    private val cancelled = ConcurrentHashMap.newKeySet<String>()
+    private val activeCalls = ConcurrentHashMap<String, okhttp3.Call>()
+    private fun checkCancelled(id: String) { if (cancelled.contains(id)) throw UserCancelled() }
+    private class UserCancelled : Exception("Download cancelled")
+
     private val queue = TrackDownloadQueue(
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
         isSaved = { offlineStorage.isDownloaded(it) || downloadingSet.contains(it) },
         onQueued = { song ->
+            cancelled.remove(song.id)
             transfers.queued(song)
             _downloadErrors.update { it - song.id }
             updateProgress(song.id, 0f)
@@ -56,6 +63,34 @@ class DownloadManager(
     )
 
     fun enqueueTracks(songs: List<Song>) = queue.enqueue(songs)
+
+    private fun clearTransfer(id: String) {
+        transfers.finished(id)
+        removeProgress(id)
+        _downloadErrors.update { it - id }
+    }
+
+    /**
+     * Stops one download: waiting ones are dropped, a running one is aborted, its partial file
+     * deleted and its row removed, and the queue moves on. A failed or stuck row is simply removed.
+     * Finished tracks are never touched.
+     */
+    fun cancelDownload(id: String) {
+        if (queue.cancelQueued(id)) { clearTransfer(id); return }
+        if (queue.isRunning(id) || downloadingSet.contains(id)) {
+            cancelled.add(id)
+            transfers.transfers.value[id]?.song?.let { transfers.phase(it, "Cancelling...") }
+            activeCalls[id]?.cancel()
+            return
+        }
+        clearTransfer(id)
+    }
+
+    /** Cancels everything in progress or waiting. */
+    fun cancelAllDownloads() {
+        queue.cancelAllQueued().forEach { clearTransfer(it) }
+        transfers.transfers.value.keys.toList().forEach { cancelDownload(it) }
+    }
 
     fun isDownloading(videoId: String): Boolean = _downloadProgressMap.value.containsKey(videoId)
 
@@ -68,6 +103,7 @@ class DownloadManager(
         }
 
         if (!downloadingSet.add(song.id)) return@withContext
+        if (!queue.isRunning(song.id)) cancelled.remove(song.id)
         _downloadErrors.update { it - song.id }
         transfers.phase(song, "Resolving audio...")
         updateProgress(song.id, 0.05f)
@@ -76,6 +112,7 @@ class DownloadManager(
         try {
             // 1. Resolve direct audio stream URL if not already known
             val streamUrl = song.streamUrl ?: resolveAudio(song.id)
+            checkCancelled(song.id)
             if (streamUrl.isNullOrEmpty()) {
                 downloadingSet.remove(song.id)
                 removeProgress(song.id)
@@ -98,7 +135,10 @@ class DownloadManager(
             var targetFile: File? = null
             try {
                 val request = Request.Builder().url(streamUrl).build()
-                client.newCall(request).execute().use { response ->
+                checkCancelled(song.id)
+                val call = client.newCall(request)
+                activeCalls[song.id] = call
+                call.execute().use { response ->
                     if (!response.isSuccessful) throw IllegalStateException("Download failed with HTTP ${response.code}")
                     val mediaType = response.body?.contentType()?.toString()?.lowercase() ?: ""
                     val extension = when {
@@ -118,6 +158,7 @@ class DownloadManager(
                         body.byteStream().use { input ->
                             val buffer = ByteArray(8192)
                             while (true) {
+                                checkCancelled(song.id)
                                 val count = input.read(buffer)
                                 if (count < 0) break
                                 output.write(buffer, 0, count)
@@ -148,12 +189,14 @@ class DownloadManager(
                     } finally {
                         inspector.release()
                     }
+                    checkCancelled(song.id)
                     val finalFile = File(musicDir, "${safeId}_$safeTitle.$extension")
                     if (!tempFile.renameTo(finalFile)) throw IllegalStateException("Could not save finished audio")
                     targetFile = finalFile
                     completedFile = finalFile
                 }
             } finally {
+                activeCalls.remove(song.id)
                 tempFile.delete()
             }
 
@@ -166,6 +209,7 @@ class DownloadManager(
                 downloadProgress = 1f
             )
             offlineStorage.saveSong(downloadedSong)
+            cancelled.remove(song.id)
 
             downloadingSet.remove(song.id)
             removeProgress(song.id)
@@ -174,6 +218,13 @@ class DownloadManager(
 
         } catch (e: Exception) {
             completedFile?.delete()
+            // The user cancelled: an aborted call surfaces as an IOException, so the flag decides.
+            if (e is UserCancelled || cancelled.contains(song.id)) {
+                cancelled.remove(song.id)
+                downloadingSet.remove(song.id)
+                clearTransfer(song.id)
+                return@withContext
+            }
             if (e is CancellationException) {
                 downloadingSet.remove(song.id)
                 removeProgress(song.id)
