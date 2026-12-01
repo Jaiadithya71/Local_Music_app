@@ -94,7 +94,7 @@ class DownloadManager(
 
     fun isDownloading(videoId: String): Boolean = _downloadProgressMap.value.containsKey(videoId)
 
-    suspend fun downloadTrack(song: Song, onComplete: ((Boolean, String?) -> Unit)? = null) = withContext(Dispatchers.IO) {
+    suspend fun downloadTrack(song: Song, onComplete: ((Boolean, String?) -> Unit)? = null): Unit = withContext(Dispatchers.IO) {
         if (offlineStorage.isDownloaded(song.id)) {
             removeProgress(song.id)
             transfers.finished(song.id)
