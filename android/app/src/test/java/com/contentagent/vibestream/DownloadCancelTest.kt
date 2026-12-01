@@ -36,6 +36,14 @@ class DownloadCancelTest {
         compose.setContent { VibeStreamTheme { Surface(color = DarkBackground) {
             DownloadsPane(emptyList(), transfers, null, false, {}, {}, {}, onCancel = { cancelled = cancelled + it.id }, onCancelAll = { all = true })
         } } }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val view = compose.activity.window.decorView
+            val bmp = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bmp))
+            val f = java.io.File(System.getProperty("user.home"), "renders/download-cancel-list.png"); f.parentFile?.mkdirs()
+            f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
         compose.onAllNodesWithText("Cancel")[0].performClick()
         compose.onNodeWithText("Cancel download?").assertIsDisplayed()
         compose.onNodeWithText("Keep").performClick()

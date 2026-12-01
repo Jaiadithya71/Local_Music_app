@@ -103,7 +103,7 @@ jobs:
           # New release per version; previous releases and their artifacts are preserved.
           # --clobber only replaces the asset when re-building the SAME version tag.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" VibeStream-debug.apk --clobber
+            echo "Release $TAG already exists; keeping its published APK unchanged."
           else
             for attempt in 1 2 3; do
               if gh release create "$TAG" VibeStream-debug.apk --target "$GITHUB_SHA" --title "$TAG debug" --notes "Debug APK built by CI. Personal sideload only."; then
