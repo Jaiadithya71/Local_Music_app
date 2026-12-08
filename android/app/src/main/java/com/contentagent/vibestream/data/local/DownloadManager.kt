@@ -30,10 +30,14 @@ class DownloadManager(
     private val extractor: YouTubeExtractor,
     private val offlineStorage: OfflineStorage,
     private val resolveAll: (suspend (String) -> List<String>)? = null,
+    private val streamStore: StreamUrlStore? = null,
     private val resolveAudio: suspend (String) -> String? = { extractor.resolveAudioStream(it) }
 ) {
-    private suspend fun lookup(id: String): List<String> =
-        resolveAll?.invoke(id) ?: resolveAudio(id)?.let { listOf(it) }.orEmpty()
+    private suspend fun lookup(id: String): List<String> {
+        val fresh = resolveAll?.invoke(id) ?: resolveAudio(id)?.let { listOf(it) }.orEmpty()
+        if (fresh.isNotEmpty()) streamStore?.put(id, fresh)
+        return fresh
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -117,8 +121,11 @@ class DownloadManager(
         var completedFile: File? = null
         try {
             // 1. Resolve audio URLs (with retries; a saved URL may have expired, so it is only tried first).
-            val saved = song.streamUrl?.takeIf { it.isNotEmpty() }
-            var urls: List<String> = if (saved != null) listOf(saved) else resolveWithRetry(song.id)
+            // Same source playback uses: the URLs already resolved (and proven) for playing this song.
+            val stored = streamStore?.get(song.id)
+            val saved = stored?.url ?: song.streamUrl?.takeIf { it.isNotEmpty() }
+            val savedList = if (stored != null) listOf(stored.url) + stored.alternates else listOfNotNull(saved)
+            var urls: List<String> = if (savedList.isNotEmpty()) savedList else resolveWithRetry(song.id)
             checkCancelled(song.id)
             if (urls.isEmpty()) {
                 downloadingSet.remove(song.id)
@@ -260,6 +267,7 @@ class DownloadManager(
             while (total < 0 || downloaded < total) {
                 checkCancelled(song.id)
                 val request = Request.Builder().url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
                     .header("Range", "bytes=$downloaded-${downloaded + CHUNK_BYTES - 1}")
                     .build()
                 val call = client.newCall(request)

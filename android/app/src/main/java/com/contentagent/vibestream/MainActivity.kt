@@ -52,7 +52,8 @@ class MainActivity : ComponentActivity() {
         offlineStorage = OfflineStorage(applicationContext)
         com.contentagent.vibestream.data.local.MoodRuntime.init(applicationContext)
         library = LibraryStore(applicationContext)
-        downloadManager = DownloadManager(applicationContext, extractor, offlineStorage, resolveAll = { extractor.resolveAudioCandidates(it) })
+        downloadManager = DownloadManager(applicationContext, extractor, offlineStorage, resolveAll = { extractor.resolveAudioCandidates(it) },
+            streamStore = com.contentagent.vibestream.data.local.StreamUrlStore(applicationContext))
         playerController = MusicPlayerController(
             applicationContext, extractor, QueueStore(applicationContext),
             com.contentagent.vibestream.data.local.StreamUrlStore(applicationContext)
