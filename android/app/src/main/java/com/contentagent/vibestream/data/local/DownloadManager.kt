@@ -29,9 +29,11 @@ class DownloadManager(
     private val context: Context,
     private val extractor: YouTubeExtractor,
     private val offlineStorage: OfflineStorage,
-    private val resolveAudio: suspend (String) -> String? = { extractor.resolveAudioStream(it) },
-    private val resolveAll: suspend (String) -> List<String> = { id -> resolveAudio(id)?.let { listOf(it) }.orEmpty() }
+    private val resolveAll: (suspend (String) -> List<String>)? = null,
+    private val resolveAudio: suspend (String) -> String? = { extractor.resolveAudioStream(it) }
 ) {
+    private suspend fun lookup(id: String): List<String> =
+        resolveAll?.invoke(id) ?: resolveAudio(id)?.let { listOf(it) }.orEmpty()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -234,7 +236,7 @@ class DownloadManager(
     /** Resolves audio URLs up to 3 times with a short pause; YouTube lookups fail transiently. */
     private suspend fun resolveWithRetry(id: String): List<String> {
         repeat(3) { attempt ->
-            val urls = try { resolveAll(id).filter { it.isNotEmpty() } } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+            val urls = try { lookup(id).filter { it.isNotEmpty() } } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
             if (urls.isNotEmpty()) return urls
             checkCancelled(id)
             if (attempt < 2) kotlinx.coroutines.delay(1200L * (attempt + 1))
