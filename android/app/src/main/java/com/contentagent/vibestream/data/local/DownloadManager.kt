@@ -29,10 +29,14 @@ class DownloadManager(
     private val context: Context,
     private val extractor: YouTubeExtractor,
     private val offlineStorage: OfflineStorage,
-    private val resolveAudio: suspend (String) -> String? = { extractor.resolveAudioStream(it) }
+    private val resolveAudio: suspend (String) -> String? = { extractor.resolveAudioStream(it) },
+    private val resolveAll: suspend (String) -> List<String> = { id -> resolveAudio(id)?.let { listOf(it) }.orEmpty() }
 ) {
 
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
     private val transfers = DownloadTransferStore()
     val downloadTransfers = transfers.transfers
 
@@ -110,10 +114,11 @@ class DownloadManager(
 
         var completedFile: File? = null
         try {
-            // 1. Resolve direct audio stream URL if not already known
-            val streamUrl = song.streamUrl ?: resolveAudio(song.id)
+            // 1. Resolve audio URLs (with retries; a saved URL may have expired, so it is only tried first).
+            val saved = song.streamUrl?.takeIf { it.isNotEmpty() }
+            var urls: List<String> = if (saved != null) listOf(saved) else resolveWithRetry(song.id)
             checkCancelled(song.id)
-            if (streamUrl.isNullOrEmpty()) {
+            if (urls.isEmpty()) {
                 downloadingSet.remove(song.id)
                 removeProgress(song.id)
                 _downloadErrors.update { it + (song.id to "Could not resolve audio. Tap to retry.") }
@@ -133,68 +138,54 @@ class DownloadManager(
             val safeTitle = song.title.replace("[^a-zA-Z0-9.-]".toRegex(), "_").take(40)
             val tempFile = File.createTempFile("${safeId}_", ".part", musicDir)
             var targetFile: File? = null
+            var streamUrl = urls.first()
             try {
-                val request = Request.Builder().url(streamUrl).build()
-                checkCancelled(song.id)
-                val call = client.newCall(request)
-                activeCalls[song.id] = call
-                call.execute().use { response ->
-                    if (!response.isSuccessful) throw IllegalStateException("Download failed with HTTP ${response.code}")
-                    val mediaType = response.body?.contentType()?.toString()?.lowercase() ?: ""
-                    val extension = when {
-                        "audio/mp4" in mediaType || "audio/x-m4a" in mediaType -> "m4a"
-                        "audio/webm" in mediaType || "video/webm" in mediaType -> "webm"
-                        "audio/ogg" in mediaType -> "ogg"
-                        "audio/mpeg" in mediaType -> "mp3"
-                        else -> throw IllegalStateException("Unknown audio format: $mediaType")
+                // Try each URL; if all fail, resolve fresh URLs once and try those too.
+                var extension: String? = null
+                var lastError: Exception? = null
+                var reresolved = saved == null
+                val todo = ArrayDeque(urls.take(3))
+                while (extension == null) {
+                    if (todo.isEmpty()) {
+                        if (reresolved) break
+                        reresolved = true
+                        transfers.phase(song, "Resolving audio...")
+                        todo.addAll(resolveWithRetry(song.id).take(3))
+                        checkCancelled(song.id)
+                        if (todo.isEmpty()) break
                     }
-                    val body = response.body ?: throw IllegalStateException("Empty response body")
-                    val expected = body.contentLength()
-                    var downloaded = 0L
-                    val startedAt = android.os.SystemClock.elapsedRealtime()
-                    var lastUpdate = startedAt
-                    transfers.progress(song, 0, expected, 0)
-                    FileOutputStream(tempFile).use { output ->
-                        body.byteStream().use { input ->
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                checkCancelled(song.id)
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                output.write(buffer, 0, count)
-                                downloaded += count
-                                val now = android.os.SystemClock.elapsedRealtime()
-                                if (now - lastUpdate >= 250 || downloaded == expected) {
-                                    transfers.progress(song, downloaded, expected, now - startedAt)
-                                    if (expected > 0) updateProgress(song.id,
-                                        (0.15f + downloaded.toFloat() / expected * 0.85f).coerceIn(0.15f, 1f))
-                                    lastUpdate = now
-                                }
-                            }
-                        }
-                        output.fd.sync()
-                    }
-                    if (downloaded == 0L || (expected >= 0 && downloaded != expected))
-                        throw IllegalStateException("Incomplete download: $downloaded of $expected bytes")
-                    // A nonempty HTTP body can still be an error page or corrupt container.
-                    // Let Android parse the saved bytes and require an audio track.
-                    transfers.phase(song, "Verifying")
-                    val inspector = MediaExtractor()
+                    val url = todo.removeFirst()
                     try {
-                        inspector.setDataSource(tempFile.absolutePath)
-                        val hasAudio = (0 until inspector.trackCount).any { index ->
-                            inspector.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-                        }
-                        if (!hasAudio) throw IllegalStateException("Downloaded file has no playable audio track")
-                    } finally {
-                        inspector.release()
+                        extension = fetchAudio(song, url, tempFile)
+                        streamUrl = url
+                    } catch (e: UserCancelled) {
+                        throw e
+                    } catch (e: Exception) {
+                        checkCancelled(song.id)
+                        if (e is CancellationException) throw e
+                        lastError = e
                     }
-                    checkCancelled(song.id)
-                    val finalFile = File(musicDir, "${safeId}_$safeTitle.$extension")
-                    if (!tempFile.renameTo(finalFile)) throw IllegalStateException("Could not save finished audio")
-                    targetFile = finalFile
-                    completedFile = finalFile
                 }
+                if (extension == null) throw (lastError ?: IllegalStateException("No usable audio stream"))
+
+                // A nonempty HTTP body can still be an error page or corrupt container.
+                // Let Android parse the saved bytes and require an audio track.
+                transfers.phase(song, "Verifying")
+                val inspector = MediaExtractor()
+                try {
+                    inspector.setDataSource(tempFile.absolutePath)
+                    val hasAudio = (0 until inspector.trackCount).any { index ->
+                        inspector.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                    }
+                    if (!hasAudio) throw IllegalStateException("Downloaded file has no playable audio track")
+                } finally {
+                    inspector.release()
+                }
+                checkCancelled(song.id)
+                val finalFile = File(musicDir, "${safeId}_$safeTitle.$extension")
+                if (!tempFile.renameTo(finalFile)) throw IllegalStateException("Could not save finished audio")
+                targetFile = finalFile
+                completedFile = finalFile
             } finally {
                 activeCalls.remove(song.id)
                 tempFile.delete()
@@ -239,6 +230,94 @@ class DownloadManager(
             onComplete?.invoke(false, e.localizedMessage)
         }
     }
+
+    /** Resolves audio URLs up to 3 times with a short pause; YouTube lookups fail transiently. */
+    private suspend fun resolveWithRetry(id: String): List<String> {
+        repeat(3) { attempt ->
+            val urls = try { resolveAll(id).filter { it.isNotEmpty() } } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+            if (urls.isNotEmpty()) return urls
+            checkCancelled(id)
+            if (attempt < 2) kotlinx.coroutines.delay(1200L * (attempt + 1))
+        }
+        return emptyList()
+    }
+
+    /**
+     * Downloads one URL into [tempFile] in 4 MB ranges (long single requests are throttled and
+     * stall). A failed range is retried in place, resuming at the same byte. Returns the file extension.
+     */
+    private fun fetchAudio(song: Song, url: String, tempFile: File): String {
+        var total = -1L
+        var downloaded = 0L
+        var extension: String? = null
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        var lastUpdate = startedAt
+        transfers.progress(song, 0, -1, 0)
+        FileOutputStream(tempFile).use { output ->
+            var failures = 0
+            while (total < 0 || downloaded < total) {
+                checkCancelled(song.id)
+                val request = Request.Builder().url(url)
+                    .header("Range", "bytes=$downloaded-${downloaded + CHUNK_BYTES - 1}")
+                    .build()
+                val call = client.newCall(request)
+                activeCalls[song.id] = call
+                try {
+                    call.execute().use { response ->
+                        if (!response.isSuccessful) throw IllegalStateException("Download failed with HTTP ${response.code}")
+                        val partial = response.code == 206
+                        if (!partial && downloaded > 0) throw IllegalStateException("Server ignored range request")
+                        val body = response.body ?: throw IllegalStateException("Empty response body")
+                        if (extension == null) {
+                            val mediaType = body.contentType()?.toString()?.lowercase() ?: ""
+                            extension = when {
+                                "audio/mp4" in mediaType || "audio/x-m4a" in mediaType -> "m4a"
+                                "audio/webm" in mediaType || "video/webm" in mediaType -> "webm"
+                                "audio/ogg" in mediaType -> "ogg"
+                                "audio/mpeg" in mediaType -> "mp3"
+                                else -> throw IllegalStateException("Unknown audio format: $mediaType")
+                            }
+                        }
+                        if (total < 0) {
+                            total = if (partial) response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                                    else body.contentLength()
+                        }
+                        val buffer = ByteArray(8192)
+                        body.byteStream().use { input ->
+                            while (true) {
+                                checkCancelled(song.id)
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                                downloaded += count
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (now - lastUpdate >= 250 || downloaded == total) {
+                                    transfers.progress(song, downloaded, total, now - startedAt)
+                                    if (total > 0) updateProgress(song.id,
+                                        (0.15f + downloaded.toFloat() / total * 0.85f).coerceIn(0.15f, 1f))
+                                    lastUpdate = now
+                                }
+                            }
+                        }
+                        if (!partial && total < 0) total = downloaded
+                        Unit
+                    }
+                    failures = 0
+                } catch (e: java.io.IOException) {
+                    checkCancelled(song.id)
+                    // Trim any half-written bytes is unnecessary: downloaded counts only what was written.
+                    if (++failures > 3) throw e
+                    Thread.sleep(800L * failures)
+                }
+            }
+            output.fd.sync()
+        }
+        if (downloaded == 0L || (total >= 0 && downloaded != total))
+            throw IllegalStateException("Incomplete download: $downloaded of $total bytes")
+        return extension ?: throw IllegalStateException("Unknown audio format")
+    }
+
+    private companion object { const val CHUNK_BYTES = 4L * 1024 * 1024 }
 
     private fun updateProgress(videoId: String, progress: Float) {
         _downloadProgressMap.update { it + (videoId to progress) }
